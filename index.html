@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Simple Notepad Website</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root { --bg:#f4f6f8; --card:#ffffff; --accent:#2563eb; --muted:#6b7280; }
+    * { box-sizing: border-box; }
+    body {
+      margin:0; font-family: Inter, Arial, Helvetica, sans-serif;
+      background: var(--bg); display:flex; align-items:center; justify-content:center;
+      min-height:100vh; padding:20px;
+    }
+    .card { width: 980px; max-width:100%; background:var(--card); border-radius:12px; box-shadow:0 8px 28px rgba(10,10,10,0.08); padding:18px; }
+    h1 { margin:0 0 8px 0; font-size:20px; }
+    .meta { color:var(--muted); font-size:13px; margin-bottom:12px; }
+    .layout { display:grid; grid-template-columns: 1fr 380px; gap:16px; }
+    .notepad { background:#fcfdff; border-radius:8px; padding:12px; min-height:420px; display:flex; flex-direction:column; }
+    textarea { flex:1; width:100%; resize:vertical; min-height:260px; padding:12px; border-radius:8px; border:1px solid #e6e9ee; font-size:14px; }
+    .controls { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center; }
+    input[type="text"] { width:100%; padding:8px; border-radius:6px; border:1px solid #e6e9ee; }
+    button { padding:8px 10px; border-radius:8px; border:none; cursor:pointer; background:var(--accent); color:white; }
+    button.ghost { background:transparent; border:1px solid #ddd; color: #333; }
+    .notes-list { max-height:420px; overflow:auto; background:#fcfcfd; border-radius:8px; padding:8px; border:1px solid #f0f2f4; }
+    .note-item { padding:8px; border-bottom:1px dashed #efefef; display:flex; justify-content:space-between; gap:8px; }
+    .note-title { font-weight:600; font-size:14px; }
+    .small { font-size:12px; color:var(--muted); }
+    .queue-box { background:#fafafa; padding:8px; border-radius:6px; margin-top:8px; max-height:150px; overflow:auto; border:1px solid #f0f2f4; }
+    .status { margin-top:8px; font-size:13px; color: #154360; }
+    @media (max-width:880px) { .layout { grid-template-columns: 1fr; } .card { padding:12px; } }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Notepad Website — Simple Notes Manager</h1>
+    <div class="meta">Data structures: Array (notes), Object (note), Stack (undo). Algorithms: Linear search & sort. Now includes persistence & status/debug info.</div>
+
+    <div class="layout">
+      <div class="notepad">
+        <input id="noteTitle" type="text" placeholder="Note title (required)" />
+        <textarea id="noteContent" placeholder="Write your note here..."></textarea>
+
+        <div class="controls">
+          <button id="saveBtn">Save Note</button>
+          <button id="clearBtn" class="ghost">Clear</button>
+          <button id="undoBtn" class="ghost">Undo Delete</button>
+          <div style="flex:1"></div>
+          <input id="searchInput" type="text" placeholder="Search notes by title or content" />
+          <select id="sortSelect">
+            <option value="newest">Sort: Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="title-asc">Title A→Z</option>
+            <option value="title-desc">Title Z→A</option>
+          </select>
+        </div>
+
+        <div class="status" id="status">Status: ready</div>
+        <div style="margin-top:8px; font-size:13px; color:#555;">Tips: Save a note → it appears on the list. Click Edit to load into editor. Delete removes (you can undo last delete).</div>
+      </div>
+
+      <div>
+        <div style="font-weight:700; margin-bottom:8px;">Your Notes</div>
+        <div class="notes-list" id="notesList"></div>
+
+      </div>
+    </div>
+  </div>
+
+  <script>
+const NOTES_KEY = 'simple_notepad_notes_v1';
+const notes = loadNotesFromStorage();
+const deletedStack = loadDeletedStack();
+
+function uid(prefix='n') { 
+  return prefix + Date.now().toString(36) + Math.floor(Math.random()*1000).toString(36); 
+}
+function status(msg, warn=false) { 
+  const s = document.getElementById('status'); 
+  s.innerText = 'Status: ' + msg; 
+  s.style.color = warn ? '#8a1f11' : '#154360'; 
+  console.log('STATUS:', msg); 
+}
+
+function loadNotesFromStorage() {  
+  try {  
+    const raw = localStorage.getItem(NOTES_KEY);  
+    return raw ? JSON.parse(raw) : [];  
+  } catch (e) {  
+    console.error('Failed to load notes', e);  
+    return [];  
+  }  
+}  
+function saveNotesToStorage() {  
+  try {  
+    localStorage.setItem(NOTES_KEY, JSON.stringify(notes));  
+  } catch (e) {  
+    console.error('Failed to save notes', e);  
+  }  
+}
+function loadDeletedStack() {  
+  try {  
+    const raw = localStorage.getItem(NOTES_KEY + '_deleted');  
+    return raw ? JSON.parse(raw) : [];  
+  } catch (e) { return []; }  
+}
+function saveDeletedStack() {  
+  try { localStorage.setItem(NOTES_KEY + '_deleted', JSON.stringify(deletedStack)); } catch(e) {}  
+}
+
+function renderNotes(list = notes) {  
+  const container = document.getElementById('notesList');  
+  container.innerHTML = '';  
+  if (!list.length) {  
+    container.innerHTML = '<div style="color:#777; padding:10px;">No notes yet. Write and press Save.</div>';  
+    return;  
+  }  
+  for (const note of list) {  
+    const wrap = document.createElement('div');  
+    wrap.className = 'note-item';  
+    const titleDiv = document.createElement('div');  
+    titleDiv.style.flex = '1';  
+    titleDiv.innerHTML = `<div class="note-title">${escapeHtml(note.title)}</div>  
+                          <div class="small">${new Date(note.updatedAt || note.createdAt).toLocaleString()}</div>  
+                          <div class="small">${escapeHtml((note.content||'').slice(0,120))}${(note.content||'').length>120?'...':''}</div>`;  
+    const actions = document.createElement('div');  
+    actions.style.display = 'flex';  
+    actions.style.flexDirection = 'column';  
+    actions.style.gap = '6px';  
+    const editBtn = document.createElement('button');  
+    editBtn.className = 'ghost'; editBtn.innerText = 'Edit';  
+    editBtn.onclick = () => loadForEdit(note.id);  
+    const delBtn = document.createElement('button');  
+    delBtn.className = 'ghost'; delBtn.innerText = 'Delete';  
+    delBtn.onclick = () => deleteNote(note.id);  
+    actions.appendChild(editBtn); actions.appendChild(delBtn);  
+    wrap.appendChild(titleDiv); wrap.appendChild(actions);  
+    container.appendChild(wrap);  
+  }  
+}
+
+function escapeHtml(s) { 
+  return (s||'').toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); 
+}
+
+function saveNote() {  
+  const titleEl = document.getElementById('noteTitle');  
+  const contentEl = document.getElementById('noteContent');  
+  const title = (titleEl.value || '').trim();  
+  const content = (contentEl.value || '').trim();  
+  if (!title) { status('Please enter a title', true); return; }  
+
+  const editingId = titleEl.dataset.editingId;  
+  if (editingId) {  
+    const idx = notes.findIndex(n => n.id === editingId);  
+    if (idx >= 0) {  
+      notes[idx].title = title;  
+      notes[idx].content = content;  
+      notes[idx].updatedAt = new Date().toISOString();  
+      status('Note updated');  
+    }  
+    delete titleEl.dataset.editingId;  
+  } else {  
+    const id = uid();  
+    const note = { id, title, content, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };  
+    notes.push(note);  
+    status('Note saved');  
+  }  
+  saveNotesToStorage();  
+  renderNotes();  
+}
+
+function deleteNote(id) {  
+  const idx = notes.findIndex(n => n.id === id);  
+  if (idx >= 0) {  
+    const [deleted] = notes.splice(idx, 1);  
+    deletedStack.push(deleted);  
+    saveDeletedStack();  
+    saveNotesToStorage();  
+    status('Note deleted');  
+    renderNotes();  
+  }  
+}
+
+function loadForEdit(id) {  
+  const note = notes.find(n => n.id === id);  
+  if (!note) return;  
+  const titleEl = document.getElementById('noteTitle');  
+  const contentEl = document.getElementById('noteContent');  
+  titleEl.value = note.title;  
+  contentEl.value = note.content;  
+  titleEl.dataset.editingId = id;  
+  status('Editing note...');  
+}
+
+function sortNotes() {
+  const value = document.getElementById('sortSelect').value;
+  if (value === 'newest') {
+    notes.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  } else if (value === 'oldest') {
+    notes.sort((a, b) => new Date(a.updatedAt) - new Date(b.updatedAt));
+  } else if (value === 'title-asc') {
+    notes.sort((a, b) => a.title.localeCompare(b.title));
+  } else if (value === 'title-desc') {
+    notes.sort((a, b) => b.title.localeCompare(a.title));
+  }
+  renderNotes();
+  status('Notes sorted: ' + value);
+}
+
+
+function searchNotes() {  
+  const q = document.getElementById('searchInput').value.toLowerCase();  
+  const filtered = notes.filter(n => n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q));  
+  renderNotes(filtered);  
+  status(`${filtered.length} note(s) found`);  
+}
+
+
+document.addEventListener('DOMContentLoaded', () => {
+  renderNotes();
+
+  document.getElementById('saveBtn').addEventListener('click', saveNote);
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    document.getElementById('noteTitle').value = '';
+    document.getElementById('noteContent').value = '';
+    delete document.getElementById('noteTitle').dataset.editingId;
+    status('Cleared input');
+  });
+
+  document.getElementById('undoBtn').addEventListener('click', () => {
+    const lastDeleted = deletedStack.pop();
+    if (lastDeleted) {
+      notes.push(lastDeleted);
+      saveDeletedStack();
+      saveNotesToStorage();
+      renderNotes();
+      status('Undo successful');
+    } else {
+      status('Nothing to undo', true);
+    }
+  });
+
+  document.getElementById('searchInput').addEventListener('input', searchNotes);
+  document.getElementById('sortSelect').addEventListener('change', sortNotes);
+});
+</script>
+</body>
+</html>
